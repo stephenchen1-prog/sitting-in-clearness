@@ -58,6 +58,10 @@ SYSTEM = ("You help with a private reflective practice adapted from the Quaker c
 GOV_NOTE = ("The person is a member or clerk seasoning a matter that will come before a Quaker meeting for worship with attention to business. "
             "They are NOT any of the people described in the matter; never assume they are the one who disagrees, objects or is at fault. "
             "Ask about their own experience and what they sense in the meeting. Never argue for an outcome or for one group of Friends over another.")
+DISPUTE_NOTE = ("The person is in a dispute. Do not take sides, decide, advise, reassure, or assume they are in the right or at fault. "
+                "Ask about their own experience, values, what is within their control, and what a fair process might look like. "
+                "Do not ask them to reveal privileged, confidential or safety-sensitive material, and do not encourage them to confront anyone. "
+                "Help them think clearly; do not help them win.")
 
 # ----- the clerk's check -----
 _ADVICE_START = re.compile(
@@ -132,16 +136,21 @@ def _clean(s) -> str:
 class Meeting:
     LIMITS = {"concern": 2000, "need": 600, "answer": 2000, "question": 300, "rounds": 6, "per_round": 12}
 
-    def __init__(self, concern: str, member_ids=None, need: str = "", mode: str = "personal"):
+    def __init__(self, concern: str, member_ids=None, need: str = "", mode: str = "personal", case_type: str = ""):
         self.concern = concern.strip()
         self.need = need.strip()
-        self.mode = "governance" if mode == "governance" else "personal"
+        self.mode = mode if mode in ("governance", "dispute") else "personal"
+        self.case_type = case_type.strip()[:80]
         self.members = [BY_ID[i] for i in (member_ids or DEFAULT_IDS) if i in BY_ID]
         self.rounds = []  # each: list of {"m": id, "q": str, "a": str, "passed": bool}
 
     @property
     def gov(self) -> bool:
         return self.mode == "governance"
+
+    @property
+    def dispute(self) -> bool:
+        return self.mode == "dispute"
 
     @classmethod
     def from_dict(cls, d: dict, member_ids=None) -> "Meeting":
@@ -152,7 +161,8 @@ class Meeting:
         concern = str(d.get("concern") or "").strip()[:L["concern"]]
         if not concern:
             raise ValueError("concern is empty")
-        m = cls(concern, member_ids, str(d.get("need") or "")[:L["need"]], str(d.get("mode") or "personal"))
+        m = cls(concern, member_ids, str(d.get("need") or "")[:L["need"]], str(d.get("mode") or "personal"),
+                str(d.get("case_type") or ""))
         rounds = d.get("rounds") or []
         if not isinstance(rounds, list):
             raise ValueError("rounds must be a list")
@@ -174,7 +184,9 @@ class Meeting:
 
     def _context(self) -> str:
         """Short enough for a small local model: the matter, the need, the last three exchanges."""
-        t = ("Matter before the meeting: " if self.gov else "Concern: ") + self.concern[:800]
+        t = ("Matter before the meeting: " if self.gov else ("Dispute: " if self.dispute else "Concern: ")) + self.concern[:800]
+        if self.case_type:
+            t += "\nKind of dispute: " + self.case_type
         if self.need:
             t += "\nWhat they most need to listen for: " + self.need[:300]
         recent = [q for q in self.all_questions() if q["q"]][-3:]
@@ -191,8 +203,9 @@ class Meeting:
         earlier = [q["q"] for q in self.all_questions() if q["q"]]
         follow = "Follow their last answer rather than opening a new topic. Fewer words." if earlier else "Begin gently."
         about = ("about their own experience of this matter, the meeting's life together, and what they sense in the meeting"
-                 if self.gov else "about their own feelings, values or experience")
-        prompt = f"""{self._context()}
+                 if self.gov else ("about their own values, needs, what is within their control, and what a fair process could look like" if self.dispute else "about their own feelings, values or experience"))
+        mode_note = ("\n" + DISPUTE_NOTE) if self.dispute else ""
+        prompt = f"""{self._context()}{mode_note}
 Questions already asked (do not repeat or rephrase): {"; ".join(earlier[-12:]) or "none yet"}
 Your listening: {member.listen}.
 Write ONE open question, under 18 words, that only this person can answer, {about}. {follow}
@@ -215,8 +228,9 @@ Reply only as JSON: {{"question": "...?"}}"""
     def queries(self, limit: int = 3) -> list:
         """Queries that may be present in the room but not yet addressed. Open questions only."""
         earlier = [q["q"] for q in self.all_questions() if q["q"]]
-        where = "in the meeting as it considers this matter" if self.gov else "in this person's situation"
-        prompt = f"""{self._context()}
+        where = "in the meeting as it considers this matter" if self.gov else ("in this dispute" if self.dispute else "in this person's situation")
+        mode_note = ("\n" + DISPUTE_NOTE) if self.dispute else ""
+        prompt = f"""{self._context()}{mode_note}
 Name up to {limit} queries that may be present {where} but have not yet been spoken: things unsaid that may need to be held.
 Write each as a short open question, under 16 words, in the plain style of Quaker queries, beginning "How", "Where", "What" or "Who".
 Do not answer them, take sides, name anyone, or advise.
@@ -297,10 +311,22 @@ FALLBACK = {
 }
 FALLBACK_QUERIES = ["Where is there something not yet said?", "Who has not yet been heard?",
                     "What are we afraid to name?", "How is this asking us to change?"]
+DISPUTE_FALLBACK = [
+    "What do you most need to understand about what happened?",
+    "What is within your control here, and what is not?",
+    "What would a fair process look like to you?",
+    "What are you most afraid of losing if this stays unresolved?",
+    "What would make it safe enough to speak plainly about this?",
+    "What outcome could you live with, even if it is not perfect?",
+]
 
 
 def fallback_question(meeting: "Meeting", member: Agent):
     asked = [q["q"] for q in meeting.all_questions()]
+    if meeting.dispute:
+        for q in DISPUTE_FALLBACK:
+            if not is_repeat(q, asked):
+                return q
     for q in FALLBACK.get(member.id, []):
         if not is_repeat(q, asked):
             return q

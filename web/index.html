@@ -174,6 +174,11 @@ const PERSONAL_EXAMPLES = [
   "I’m being asked to take on more care for an aging parent, and I can’t tell where love ends and overwork begins.",
   "I feel a nudge to speak out publicly on something, and I don’t know if it’s a true leading or my own anger."
 ];
+const DISPUTE_EXAMPLES = [
+  "I’m in a dispute over an unpaid invoice. I want to be fair, but I’m also angry and afraid of being seen as difficult.",
+  "A disagreement at work has turned personal. I don’t know whether to push back, let it go, or ask for a formal process.",
+  "A family disagreement about care for our parents has left me unsure what I can honestly accept."
+];
 // The hardest kinds of questions meetings carry. General examples, not about any one meeting.
 const GOV_EXAMPLES = [
   "Our meetinghouse needs repairs we can’t afford. Do we sell it, share it with others, or lay down the meeting?",
@@ -209,7 +214,8 @@ const DEMO = [
 function fresh(){
   return {screen:"start", mode:"personal", concern:"", need:"", selected:["truth","fear","draws","others","timing"],
     openMin:1, pauseSec:10, roundsWanted:2, rounds:[], turn:0, current:null, quotes:null, affirm:null, queries:null,
-    wantAffirm:true, wantQueries:true, wantMirror:true, notes:"", started:null, zip:""};
+    wantAffirm:true, wantQueries:true, wantMirror:true, notes:"", started:null, zip:"",
+    caseType:"", selectionMethod:"manual", breakFrom:null, draftAnswer:""};
 }
 let S; try { S = JSON.parse(localStorage.getItem(KEY) || "null"); } catch(e) { S = null; }
 if (!S || !S.screen) S = fresh();
@@ -224,6 +230,18 @@ function later(fn, ms){ timers.push(setTimeout(fn, ms)); }
 function say(t){ live.textContent = ""; setTimeout(() => { live.textContent = t; }, 50); }
 const reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
 const gov = () => S.mode === "governance";
+const dispute = () => S.mode === "dispute";
+
+function impartialDraw(renderNow = true){
+  const ids = C.map(c => c.id);
+  for (let i = ids.length - 1; i > 0; i--){
+    const j = Math.floor(Math.random() * (i + 1));
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+  }
+  S.selected = ids.slice(0, 5);
+  S.selectionMethod = "impartial draw";
+  if (renderNow){ save(); render(); }
+}
 
 // Light moving slowly across the wall, as in a meetinghouse.
 function light(){
@@ -257,14 +275,14 @@ function room(warm){
 
 // ---- The computer that forms the questions ----
 function payload(){
-  return {concern:S.concern, need:S.need, mode:S.mode,
+  return {concern:S.concern, need:S.need, mode:S.mode, case_type:S.caseType,
     rounds:S.rounds.map(r => r.map(q => ({m:q.m, q:q.q, a:q.silent ? "" : (q.a || ""), passed:!!q.passed})))};
 }
 async function api(action, extra, signal){
   let r, d = {};
   try {
     r = await fetch(API + "/api/committee", {method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify(Object.assign({action, meeting: payload()}, extra || {})), signal});
+      body: JSON.stringify(Object.assign({action, meeting: payload(), selected: S.selected}, extra || {})), signal});
     d = await r.json().catch(() => ({}));
   } catch(e) {
     if (signal && signal.aborted) throw {cancelled:true};
@@ -307,6 +325,7 @@ function record(kind, text){
   while (S.rounds.length <= r) S.rounds.push([]);
   S.rounds[r].push({m:S.current.m, q:S.current.q, a:text || "", passed:kind === "pass", silent:kind === "silent"});
   S.current = null;
+  S.draftAnswer = "";
   advance();
 }
 function advance(){
@@ -373,6 +392,7 @@ function vStart(){
     <p>Big decision? Stuck at a crossroads? Sit with it. One honest question at a time, with quiet in between, adapted from the Quaker clearness committee. No advice, no hot takes, no sign-up.</p>
     <div class="choices">
       <button class="primary big" data-act="mode" data-v="personal">A concern of my own<span>A decision, a leading, a crossroads</span></button>
+      <button class="big" data-act="mode" data-v="dispute">A dispute I’m in<span>Think clearly without being told who is right</span></button>
       <button class="big" data-act="mode" data-v="governance">A matter for our meeting<span>Season a hard question before business meeting</span></button>
     </div>
     <p class="plain small">This is not a clearness committee and cannot replace one. For a weighty matter, ask your meeting.</p>
@@ -392,23 +412,40 @@ function vStart(){
 }
 
 function vConcern(){
-  const ex = gov() ? GOV_EXAMPLES : PERSONAL_EXAMPLES;
+  const ex = gov() ? GOV_EXAMPLES : dispute() ? DISPUTE_EXAMPLES : PERSONAL_EXAMPLES;
   return `<section class="stack">
-    <h2 tabindex="-1">${gov() ? "The matter before the meeting" : "Your concern"}</h2>
+    <h2 tabindex="-1">${gov() ? "The matter before the meeting" : dispute() ? "The dispute" : "Your concern"}</h2>
     <div class="field">
-      <label for="concern">${gov() ? "What is the meeting trying to discern?" : "What are you trying to discern?"}<span class="hint">A few lines is plenty. Leave out names and private details; an AI service reads this to form questions.</span></label>
+      <label for="concern">${gov() ? "What is the meeting trying to discern?" : dispute() ? "What is the dispute, and what part of it is yours to discern?" : "What are you trying to discern?"}<span class="hint">A few lines is plenty. Leave out names and private details; an AI service reads this to form questions.</span></label>
       <textarea id="concern" data-f="concern" rows="5">${esc(S.concern)}</textarea>
     </div>
     <details class="card"><summary>Or start from an example</summary><div class="inner"><div class="example-list">
       ${ex.map((t, i) => `<button data-act="use-example" data-i="${i}">${esc(t)}</button>`).join("")}</div></div></details>
+    ${dispute() ? `<div class="field"><label for="caseType">What kind of dispute?</label><select id="caseType" data-f="caseType">${[["","Choose one (optional)"],["Family or co-parenting","Family or co-parenting"],["Workplace","Workplace"],["Business or partnership","Business or partnership"],["Housing or neighbors","Housing or neighbors"],["Community or congregation","Community or congregation"],["Money or consumer","Money or consumer"],["Other","Other"]].map(([v,l]) => `<option value="${v}" ${S.caseType === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <p class="small muted" style="margin-top:6px">This helps the questions fit the kind of dispute. It does not decide it, take sides, or contact anyone else.</p></div>` : ""}
     <div class="choices"><button class="primary" data-act="begin-silence" id="begin-btn" ${S.concern.trim() && S.selected.length ? "" : "disabled"}>Begin with ${S.openMin} minute${S.openMin > 1 ? "s" : ""} of quiet</button></div>
     <details class="card"><summary>Adjust (optional)</summary><div class="inner">
       <div class="field"><label for="need">What do you most need to listen for today?</label>
         <textarea id="need" data-f="need" rows="2" style="min-height:3.5em">${esc(S.need)}</textarea></div>
       <p class="small muted">Who sits with you. These Friends are companions in the practice, not voices; the questions come from a small AI program.</p>
+      ${dispute() ? `<div class="choices"><button data-act="impartial-draw">Draw an impartial committee</button></div>
+      <p class="small muted">For a dispute, the safer default is a random draw of five of the six listening lenses. It keeps either side from hand-picking a committee that already leans its way.</p>` : ""}
+      <p class="small muted">Current selection: <b>${esc(S.selectionMethod || "manual")}</b> — ${S.selected.length} of ${C.length} listening lenses.</p>
       ${C.map(c => `<label class="comp" for="c-${c.id}" style="font-weight:400"><input type="checkbox" id="c-${c.id}" data-f="c:${c.id}" ${S.selected.includes(c.id) ? "checked" : ""}>
         <span class="who"><b>${esc(c.lens)}</b><span>in the spirit of ${esc(c.friend)} (${esc(c.years)}). ${esc(c.why)}</span>
         <blockquote style="margin-top:6px;font-size:.98rem">“${esc(c.quote)}”<cite>${esc(c.source)}</cite></blockquote></span></label>`).join("")}
+      <details class="card"><summary>How members are selected — and how to choose people for a human committee</summary><div class="inner small">
+        <p>This page selects AI listening lenses. It does not select people. For a human clearness committee in a dispute, use a neutral clerk and write the method down before names are proposed:</p>
+        <ol style="padding-left:18px">
+          <li><b>Pool.</b> List people who are willing, available, and able to keep confidence.</li>
+          <li><b>Screen for partiality.</b> Set aside anyone with a family, business, financial, litigation, supervisory or close social tie to either side; anyone who has already formed a public position; and anyone who cannot hear both sides fairly. Record the reasons.</li>
+          <li><b>Draw at random</b> from the remaining eligible pool. Do not let either side hand-pick its allies. A neutral clerk or two people of different views should witness the draw.</li>
+          <li><b>Disclose and allow challenges.</b> Tell both sides who was drawn. Either side may object for good cause. The clerk decides, and records the decision.</li>
+          <li><b>Consent and recusal.</b> Each selected person confirms they can serve, they have no stake in the outcome, and they will step aside if a conflict appears.</li>
+          <li><b>Balance without stacking.</b> If the pool is small, use a balanced pair or trio rather than inviting only one side’s friends. Never let a party choose the whole panel.</li>
+        </ol>
+        <p class="muted">A clearness committee is not a court, arbitration or mediation. Its members do not decide the dispute; they ask honest, open questions so the focus person can hear their own way.</p>
+      </div></details>
       <div class="field"><label for="openMin">Opening quiet</label><select id="openMin" data-f="openMin">${[1,2,3,5].map(v => `<option value="${v}" ${S.openMin == v ? "selected" : ""}>${v} minute${v > 1 ? "s" : ""}</option>`).join("")}</select></div>
       <div class="field"><label for="pauseSec">Quiet between questions</label><select id="pauseSec" data-f="pauseSec">${[[0,"None"],[10,"10 seconds"],[20,"20 seconds"],[45,"45 seconds"]].map(([v,l]) => `<option value="${v}" ${S.pauseSec == v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       <p class="small muted" style="margin-top:6px">At the close, automatically:</p>
@@ -455,7 +492,7 @@ function vQuestion(){
     <div class="stack reveal" id="answer-area" style="text-align:left">
       <div class="field">
         <label for="answer">Your answer <span class="hint">Optional, and only you will read it. Leave it empty to just sit with the question.</span></label>
-        <textarea id="answer" rows="3"></textarea>
+        <textarea id="answer" rows="3">${esc(S.draftAnswer || "")}</textarea>
       </div>
       <div class="choices row">
         <button class="primary" data-act="answered">Continue</button>
@@ -464,8 +501,16 @@ function vQuestion(){
       <p class="small muted" style="text-align:center">Passing is always welcome.</p>
     </div>
     ${stillInRoom()}
+    <div><button class="link" data-act="pause">Take a break</button></div>
     <div><button class="link" data-act="to-close">I’d like to close now</button></div>
   </section>`;
+}
+
+function vPaused(){
+  return `<section class="quiet"><p class="lens" tabindex="-1">A break</p>
+    <p class="reading" style="font-size:1.2rem">Set it down for a moment. Nothing is lost, and nothing needs deciding yet.</p>
+    <p class="muted">Your place is saved on this device.</p>
+    <div class="choices"><button data-act="resume">Return when ready</button></div></section>`;
 }
 
 function vRest(){
@@ -543,6 +588,7 @@ function render(){
     s === "waiting" ? vWaiting() :
     s === "silent-member" ? vSilentMember() :
     s === "question" ? vQuestion() :
+    s === "paused" ? vPaused() :
     s === "rest" ? vRest() :
     s === "trouble" ? vTrouble() :
     s === "gathering" ? vGathering() :
@@ -599,8 +645,10 @@ app.addEventListener("change", e => {
   if (f.startsWith("c:")){
     const id = f.slice(2);
     S.selected = e.target.checked ? C.map(c => c.id).filter(x => x === id || S.selected.includes(x)) : S.selected.filter(x => x !== id);
+    S.selectionMethod = "manual";
     const b = document.getElementById("begin-btn"); if (b) b.disabled = !S.concern.trim() || !S.selected.length;
   }
+  else if (f === "caseType") S.caseType = e.target.value;
   else if (f === "openMin" || f === "pauseSec" || f === "roundsWanted"){
     S[f] = +e.target.value;
     if (f === "openMin"){ const b = document.getElementById("begin-btn"); if (b) b.textContent = `Begin with ${S.openMin} minute${S.openMin > 1 ? "s" : ""} of quiet`; }
@@ -611,9 +659,10 @@ app.addEventListener("change", e => {
 app.addEventListener("click", async e => {
   const b = e.target.closest("[data-act]"); if (!b) return;
   const act = b.dataset.act;
-  if (act === "mode"){ S.mode = b.dataset.v; save(); go("concern"); }
+  if (act === "mode"){ S.mode = b.dataset.v; S.caseType = ""; if (S.mode === "dispute") impartialDraw(false); save(); go("concern"); }
   else if (act === "gov-example"){ S.mode = "governance"; S.concern = GOV_EXAMPLES[+b.dataset.i]; save(); go("concern"); }
-  else if (act === "use-example"){ S.concern = (gov() ? GOV_EXAMPLES : PERSONAL_EXAMPLES)[+b.dataset.i]; save(); render(); document.getElementById("concern").focus(); }
+  else if (act === "use-example"){ S.concern = (gov() ? GOV_EXAMPLES : dispute() ? DISPUTE_EXAMPLES : PERSONAL_EXAMPLES)[+b.dataset.i]; save(); render(); document.getElementById("concern").focus(); }
+  else if (act === "impartial-draw") impartialDraw();
   else if (act === "demo-again") playDemo();
   else if (act === "begin-silence"){ S.started = new Date().toISOString(); S.rounds = []; S.turn = 0; S.quotes = null; S.affirm = null; S.queries = null; light(); fetchQuestion(0); go("silence"); }
   else if (act === "start-questions") nextTurn();
@@ -629,6 +678,12 @@ app.addEventListener("click", async e => {
   }
   else if (act === "write-meeting") window.location.href = b.dataset.mail;
   else if (act === "continue" || act === "retry") nextTurn();
+  else if (act === "pause"){
+    const a = document.getElementById("answer"); if (a) S.draftAnswer = a.value;
+    if (pending) { pending.ac.abort(); pending = null; }
+    S.breakFrom = S.screen; save(); go("paused");
+  }
+  else if (act === "resume"){ const back = S.breakFrom || "carry"; S.breakFrom = null; save(); go(back); }
   else if (act === "to-close"){ if (pending) { pending.ac.abort(); pending = null; } S.current = null; go("closing-silence"); }
   else if (act === "to-mirror") gather();
   else if (act === "no-mirror" || act === "skip-gather"){ gathering = false; go("carry"); }

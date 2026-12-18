@@ -156,8 +156,11 @@ def committee():
     member = clearness.BY_ID.get(str(data.get("member") or ""))
     if action == "question" and not member:
         return jsonify({"error": "unknown member"}), 400
+    selected = data.get("selected")
+    if not isinstance(selected, list):
+        selected = None
     try:
-        meeting = clearness.Meeting.from_dict(data.get("meeting"))
+        meeting = clearness.Meeting.from_dict(data.get("meeting"), member_ids=selected)
     except (ValueError, TypeError, RecursionError):
         return jsonify({"error": "bad meeting data"}), 400
 
