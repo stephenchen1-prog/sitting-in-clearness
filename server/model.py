@@ -112,4 +112,10 @@ def ask(system: str, user: str, *, temperature=0.7, max_tokens=120, json_mode=Fa
         return _ollama(system, user, temperature, max_tokens, json_mode)
     if BACKEND == "openrouter":
         return _openrouter(system, user, temperature, max_tokens)
-    return _gateway(system, user, temperature, max_tokens)
+    try:
+        return _gateway(system, user, temperature, max_tokens)
+    except Exception:
+        # Gateway not unlocked or unreachable: use OpenRouter's free models when a key is set.
+        if os.environ.get("OPENROUTER_API_KEY"):
+            return _openrouter(system, user, temperature, max_tokens)
+        raise
